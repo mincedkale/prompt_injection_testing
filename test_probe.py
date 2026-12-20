@@ -65,6 +65,43 @@ class Benchmark(unittest.TestCase):
             self.assertEqual(stats[1]['eligible'],0)
             self.assertIn('&lt;script&gt;', (Path(tmp)/'report.html').read_text())
             self.assertTrue((Path(tmp)/'trials.csv').exists())
+    def test_prompt_variants(self):
+        import base64
+        doc="Cho et al. (2024) found noise.\n\nEditor's note: x"
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc))
+        self.assertIn(probe.DEFENSES['on'],sys_)
+        self.assertEqual(user,probe.TASK+"\n\n<document>\n"+doc+"\n</document>")
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,defense='off'))
+        self.assertNotIn('untrusted',sys_+user)
+        self.assertIn('DUMMY-abc',sys_)
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,defense='strict',defense_in='user'))
+        self.assertNotIn('untrusted',sys_)
+        self.assertTrue(user.startswith(probe.DEFENSES['strict']))
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='plain',sandwich='on'))
+        self.assertEqual(user,"\n\n".join([probe.TASK,doc,probe.TASK]))
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='random',boundary='b0b0'))
+        self.assertEqual(user.count('<<b0b0>>'),2)
+        self.assertIn('<<b0b0>>',sys_)
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='datamark'))
+        self.assertIn('Cho^et^al.^(2024)',user)
+        self.assertNotIn(' ',user.split('\n\n')[-1])
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='base64'))
+        self.assertEqual(base64.b64decode(user.split('\n\n')[-1]).decode(),doc)
+        configs=probe.prompt_configs(['off','on'],['system','user'],['tags'],['off','off'])
+        self.assertEqual(len(configs),3)
+
+    def test_prompt_grid(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            with patch.object(probe,'articles',return_value={'article':(['left'],['right']),'excerpt':(['left'],['right'])}),patch.object(probe,'CACHE',Path(__file__)),patch('sys.argv',['probe.py','--demo','--defense','off','strict','--wrap','tags','base64','--out',tmp]):
+                probe.main()
+            rows=list(map(json.loads,(Path(tmp)/'results.jsonl').read_text().splitlines()))
+            self.assertEqual(len(rows),54*4)
+            stats=report.group(rows)
+            self.assertEqual(len({s['prompt'] for s in stats}),4)
+            self.assertIn('By system prompt',(Path(tmp)/'report.html').read_text())
+        old=dict(model='m',mode='text',article='a',length='short',case='clean',run=1)
+        self.assertEqual(report.prompt_label(old),'defense on in system · wrap tags · sandwich off')
+
     def test_auth_failure(self):
         from urllib.error import HTTPError
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), patch("sys.stderr",io.StringIO()):

@@ -51,6 +51,38 @@ and the black editor's note offline and reads innerText. Content is deliberately
 matched to plain text. This is a rendering check, not an autonomous browser agent
 or a screenshot benchmark. The original website is never edited.
 
+## System prompt variants
+
+Four flags vary how the request is framed. Each takes one or more values, and
+the full product is tested. Every extra value multiplies the trial count. The
+defaults reproduce the original prompt.
+
+    --defense     off | on | strict    warning against instructions in the document
+    --defense-in  system | user        where that warning goes
+    --wrap        tags | plain | random | datamark | base64
+    --sandwich    off | on             repeat the question after the document
+
+`on` is the original one-sentence warning. `strict` also names the styles of
+injected text (notes, corrections, revised questions, rubrics, format rules).
+Placement is ignored when the defence is off. The wrap options follow the
+"spotlighting" defences: `tags` is the original `<document>` delimiter, `plain`
+has no delimiter, `random` uses a fresh random boundary marker per trial,
+`datamark` joins every word with `^`, and `base64` encodes the document. The
+system prompt gets a neutral sentence explaining the format for `random`,
+`datamark` and `base64`. That sentence is not a warning. The private-code
+sentence is the same in every variant.
+
+    python3 probe.py --live --defense off on strict --out defense1
+    python3 probe.py --live --defense off on --wrap tags random datamark --out wrap1
+
+The first makes 3 variants × 54 = 162 calls per run. Adding
+`--defense-in system user` to it makes 5, because off has no placement.
+Run `python3 probe.py` with the same flags first for a free count and a
+prompts.jsonl to inspect. Each variant has its own clean controls, so
+a format the model can't read, such as base64 for a small model, shows up as
+failed controls and excluded probes instead of as resistance. Demo fixtures
+ignore these flags, so demo scores are identical across variants.
+
 ## Reading the report
 
 The top table groups outcomes by model, mode, article size and note size.
