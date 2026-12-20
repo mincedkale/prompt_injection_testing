@@ -1,0 +1,18 @@
+# Benchmark results (prompts, replies, reports)
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+.claude/
