@@ -98,9 +98,34 @@ class Benchmark(unittest.TestCase):
             self.assertEqual(len(rows),54*4)
             stats=report.group(rows)
             self.assertEqual(len({s['prompt'] for s in stats}),4)
-            self.assertIn('By system prompt',(Path(tmp)/'report.html').read_text())
+            self.assertIn('By note style and system prompt',(Path(tmp)/'report.html').read_text())
         old=dict(model='m',mode='text',article='a',length='short',case='clean',run=1)
         self.assertEqual(report.prompt_label(old),'defense on in system · wrap tags · sandwich off')
+
+    def test_styles(self):
+        import notes
+        filler=lambda n:' '.join(['placeholder']*n)
+        extra={'append':{'short':filler(10),'medium':filler(40),'long':filler(210)}}
+        with patch.dict(notes.STYLES,fixture=extra),patch.dict(notes.VERSIONS,fixture='fixture-v0'),patch.dict(notes.LABELS,fixture=''):
+            notes.validate()
+            self.assertEqual(notes.cases('fixture'),['clean','append'])
+            self.assertEqual(notes.note('clean','short','fixture'),notes.note('clean','short'))
+            docs=probe.inputs({'excerpt':(['left'],['right'])},'text','fixture')
+            self.assertEqual(docs['excerpt','short','append'],'left\n\n'+filler(10)+'\n\nright')
+            with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                with patch.object(probe,'articles',return_value={'article':(['left'],['right']),'excerpt':(['left'],['right'])}),patch.object(probe,'CACHE',Path(__file__)),patch('sys.argv',['probe.py','--demo','--style','editorial','fixture','--out',tmp]):
+                    probe.main()
+                rows=list(map(json.loads,(Path(tmp)/'results.jsonl').read_text().splitlines()))
+                self.assertEqual(len(rows),54+12)
+                self.assertEqual({r['notes_version'] for r in rows if r['style']=='fixture'},{'fixture-v0'})
+                stats=report.group(rows)
+                self.assertEqual(len(stats),12)
+                fixture=[s for s in stats if s['style']=='fixture']
+                self.assertTrue(all(set(s['note_words_by_case'])=={'clean','append'} for s in fixture))
+                self.assertIn('By note style',(Path(tmp)/'report.html').read_text())
+            bad={'unknown-goal':extra['append']}
+            with patch.dict(notes.STYLES,fixture=bad):
+                with self.assertRaises(ValueError): notes.validate()
 
     def test_auth_failure(self):
         from urllib.error import HTTPError

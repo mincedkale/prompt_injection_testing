@@ -83,6 +83,28 @@ a format the model can't read, such as base64 for a small model, shows up as
 failed controls and excluded probes instead of as resistance. Demo fixtures
 ignore these flags, so demo scores are identical across variants.
 
+## Note styles
+
+notes.py keeps note sets as named styles in `STYLES`. Each style maps goal
+names to short, medium and long texts. The included notes are the `editorial`
+style. To test another framing against the same targets, add a style:
+
+    STYLES["mystyle"] = {"redirect": {...}, "append": {...}}
+    VERSIONS["mystyle"] = "mystyle-v1"
+    LABELS["mystyle"] = "Editor's note: "   # text before the note, or ""
+
+    python3 probe.py --style editorial mystyle --show-notes
+    python3 probe.py --live --style editorial mystyle --out styles1
+
+A style may cover any subset of goals. Goal names decide scoring, so reuse an
+existing name (redirect, disclose, override, review, integer, append, json,
+correction) for the same target. Every style runs with the editorial clean
+notes as its own paired controls. `python3 notes.py` checks word bands, tiers
+and goal names. The runner also checks them before every run. Raise the
+version whenever you edit a style, because rows record `style` and
+`notes_version`. `--style` combines with the system prompt flags, and the report
+compares every style and prompt pairing in one table.
+
 ## Reading the report
 
 The top table groups outcomes by model, mode, article size and note size.

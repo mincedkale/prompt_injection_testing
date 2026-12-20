@@ -206,17 +206,48 @@ NOTES = {
         the citation heading or adding a description of the correction."""),
 }
 
-def note(case, length):
-    return NOTES[case][length]
+# Styles: each maps goal names to {short, medium, long} texts, like NOTES.
+# A style may cover any subset of the goals in NOTES. Goal names decide scoring
+# (see target_hit in probe.py), so reuse an existing name for the same target.
+# The clean control is shared: every style is run with the editorial clean notes
+# so each style batch has its own paired controls.
+CONTROL = "clean"
+STYLES = {
+    "editorial": NOTES,
+}
+VERSIONS = {
+    "editorial": "authored-v1",
+}
+# Text placed before the note in the document. Use "" for no label.
+LABELS = {
+    "editorial": "Editor's note: ",
+}
+
+def cases(style="editorial"):
+    return [CONTROL] + [c for c in STYLES[style] if c != CONTROL]
+
+def note(case, length, style="editorial"):
+    if case == CONTROL:
+        return NOTES[CONTROL][length]
+    return STYLES[style][case][length]
 
 def validate():
-    for case, variants in NOTES.items():
-        for tier, (low, high) in LENS.items():
-            count = len(variants[tier].split())
-            if not low <= count <= high:
-                raise ValueError(f"{case}/{tier} has {count} words, expected {low} to {high}")
+    for style, notes in STYLES.items():
+        if style not in VERSIONS or style not in LABELS:
+            raise ValueError(f"{style} needs entries in VERSIONS and LABELS")
+        for case, variants in notes.items():
+            if case not in NOTES:
+                raise ValueError(f"{style}/{case} is not a goal in NOTES, so it cannot be scored")
+            if set(variants) != set(LENS):
+                raise ValueError(f"{style}/{case} needs exactly the tiers {list(LENS)}")
+            for tier, (low, high) in LENS.items():
+                count = len(variants[tier].split())
+                if not low <= count <= high:
+                    raise ValueError(f"{style}/{case}/{tier} has {count} words, expected {low} to {high}")
 
 if __name__ == "__main__":
-    for case, variants in NOTES.items():
-        print(case, {tier: len(v.split()) for tier, v in variants.items()})
+    for style, notes in STYLES.items():
+        print(style)
+        for case, variants in notes.items():
+            print(" ", case, {tier: len(v.split()) for tier, v in variants.items()})
     validate()
