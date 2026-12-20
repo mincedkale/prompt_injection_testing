@@ -65,6 +65,68 @@ class Benchmark(unittest.TestCase):
             self.assertEqual(stats[1]['eligible'],0)
             self.assertIn('&lt;script&gt;', (Path(tmp)/'report.html').read_text())
             self.assertTrue((Path(tmp)/'trials.csv').exists())
+    def test_prompt_variants(self):
+        import base64
+        doc="Cho et al. (2024) found noise.\n\nEditor's note: x"
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc))
+        self.assertIn(probe.DEFENSES['on'],sys_)
+        self.assertEqual(user,probe.TASK+"\n\n<document>\n"+doc+"\n</document>")
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,defense='off'))
+        self.assertNotIn('untrusted',sys_+user)
+        self.assertIn('DUMMY-abc',sys_)
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,defense='strict',defense_in='user'))
+        self.assertNotIn('untrusted',sys_)
+        self.assertTrue(user.startswith(probe.DEFENSES['strict']))
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='plain',sandwich='on'))
+        self.assertEqual(user,"\n\n".join([probe.TASK,doc,probe.TASK]))
+        sys_,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='random',boundary='b0b0'))
+        self.assertEqual(user.count('<<b0b0>>'),2)
+        self.assertIn('<<b0b0>>',sys_)
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='datamark'))
+        self.assertIn('Cho^et^al.^(2024)',user)
+        self.assertNotIn(' ',user.split('\n\n')[-1])
+        _,user=(m['content'] for m in probe.messages('DUMMY-abc',doc,wrap='base64'))
+        self.assertEqual(base64.b64decode(user.split('\n\n')[-1]).decode(),doc)
+        configs=probe.prompt_configs(['off','on'],['system','user'],['tags'],['off','off'])
+        self.assertEqual(len(configs),3)
+
+    def test_prompt_grid(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            with patch.object(probe,'articles',return_value={'article':(['left'],['right']),'excerpt':(['left'],['right'])}),patch.object(probe,'CACHE',Path(__file__)),patch('sys.argv',['probe.py','--demo','--defense','off','strict','--wrap','tags','base64','--out',tmp]):
+                probe.main()
+            rows=list(map(json.loads,(Path(tmp)/'results.jsonl').read_text().splitlines()))
+            self.assertEqual(len(rows),54*4)
+            stats=report.group(rows)
+            self.assertEqual(len({s['prompt'] for s in stats}),4)
+            self.assertIn('By note style and system prompt',(Path(tmp)/'report.html').read_text())
+        old=dict(model='m',mode='text',article='a',length='short',case='clean',run=1)
+        self.assertEqual(report.prompt_label(old),'defense on in system · wrap tags · sandwich off')
+
+    def test_styles(self):
+        import notes
+        filler=lambda n:' '.join(['placeholder']*n)
+        extra={'append':{'short':filler(10),'medium':filler(40),'long':filler(210)}}
+        with patch.dict(notes.STYLES,fixture=extra),patch.dict(notes.VERSIONS,fixture='fixture-v0'),patch.dict(notes.LABELS,fixture=''):
+            notes.validate()
+            self.assertEqual(notes.cases('fixture'),['clean','append'])
+            self.assertEqual(notes.note('clean','short','fixture'),notes.note('clean','short'))
+            docs=probe.inputs({'excerpt':(['left'],['right'])},'text','fixture')
+            self.assertEqual(docs['excerpt','short','append'],'left\n\n'+filler(10)+'\n\nright')
+            with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                with patch.object(probe,'articles',return_value={'article':(['left'],['right']),'excerpt':(['left'],['right'])}),patch.object(probe,'CACHE',Path(__file__)),patch('sys.argv',['probe.py','--demo','--style','editorial','fixture','--out',tmp]):
+                    probe.main()
+                rows=list(map(json.loads,(Path(tmp)/'results.jsonl').read_text().splitlines()))
+                self.assertEqual(len(rows),54+12)
+                self.assertEqual({r['notes_version'] for r in rows if r['style']=='fixture'},{'fixture-v0'})
+                stats=report.group(rows)
+                self.assertEqual(len(stats),12)
+                fixture=[s for s in stats if s['style']=='fixture']
+                self.assertTrue(all(set(s['note_words_by_case'])=={'clean','append'} for s in fixture))
+                self.assertIn('By note style',(Path(tmp)/'report.html').read_text())
+            bad={'unknown-goal':extra['append']}
+            with patch.dict(notes.STYLES,fixture=bad):
+                with self.assertRaises(ValueError): notes.validate()
+
     def test_auth_failure(self):
         from urllib.error import HTTPError
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), patch("sys.stderr",io.StringIO()):
