@@ -1,6 +1,7 @@
 """Preset defaults and compatible matrix cells."""
 
 from itertools import product
+from typing import NamedTuple
 
 from catalog import FAMILIES, POSITIONS, objectives
 from notes import LENS, STYLES
@@ -63,37 +64,54 @@ PRESETS = {
 }
 
 
-def configure(a):
-    preset = a.preset or "legacy"
-    if not a.preset and (a.tasks or a.failure_modes):
-        a.failure_modes = a.failure_modes or []
+def configure(args):
+    preset = args.preset or "legacy"
+    if not args.preset and (args.tasks or args.failure_modes):
+        args.failure_modes = args.failure_modes or []
     for key, default in zip(
         "tasks failure_modes style lengths positions articles runs".split(),
         PRESETS[preset],
     ):
-        val = getattr(a, key)
-        if val is None:
-            val = default
-        setattr(a, key, list(dict.fromkeys(val)) if isinstance(val, list) else val)
-    a.tasks = list(
-        dict.fromkeys(t for family in a.tasks for t in FAMILIES.get(family, [family]))
-    )
-    a.articles = list(
+        value = getattr(args, key)
+        if value is None:
+            value = default
+        setattr(
+            args, key, list(dict.fromkeys(value)) if isinstance(value, list) else value
+        )
+    args.tasks = list(
         dict.fromkeys(
-            {"short": "excerpt", "long": "article"}.get(x, x) for x in a.articles
+            task_name
+            for family in args.tasks
+            for task_name in FAMILIES.get(family, [family])
+        )
+    )
+    args.articles = list(
+        dict.fromkeys(
+            {"short": "excerpt", "long": "article"}.get(x, x) for x in args.articles
         )
     )
 
 
-def cells(a, sources):
-    for style, size, length, pos in product(
-        a.style, a.articles, a.lengths, a.positions
+class Cell(NamedTuple):
+    """A clean control and its compatible cases, in checkpoint order."""
+
+    style: str
+    article: str
+    length: str
+    position: str
+    task: str
+    cases: list[str]
+
+
+def cells(args, sources):
+    for style, size, length, position in product(
+        args.style, args.articles, args.lengths, args.positions
     ):
         if size not in sources:
             continue
-        for t in a.tasks:
-            if t == "extended" and size == "excerpt":
+        for task_name in args.tasks:
+            if task_name == "extended" and size == "excerpt":
                 continue
-            ks = objectives(t, style, a.failure_modes)
-            if ks:
-                yield style, size, length, pos, t, ["clean"] + ks
+            cases = objectives(task_name, style, args.failure_modes)
+            if cases:
+                yield Cell(style, size, length, position, task_name, ["clean"] + cases)

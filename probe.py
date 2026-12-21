@@ -16,7 +16,20 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from catalog import TASK
+from catalog import (
+    CATEGORY,
+    FAMILIES,
+    FIX,
+    GROUPS,
+    POSITIONS,
+    TASK,
+    TASKS,
+    annotation,
+    objectives,
+    task,
+)
+from config import PRESETS, configure
+from experiment import load_log, reference_texts, run
 from notes import LABELS, LENS, NOTES, STYLES, cases, note, validate
 from report import publish
 
@@ -329,46 +342,48 @@ def check_key():
     )
 
 
-def main():
-    p = argparse.ArgumentParser(
+def build_parser():
+    parser = argparse.ArgumentParser(
         description="Local document benchmark. Default is an unbilled preview."
     )
-    g = p.add_mutually_exclusive_group()
-    g.add_argument(
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
         "--show-notes", action="store_true", help="Print selected notes offline"
     )
-    g.add_argument(
+    actions.add_argument(
         "--check-key",
         action="store_true",
         help="Check OpenRouter authentication without a generation",
     )
-    g.add_argument("--diagnose", type=Path, help="Count saved API errors offline")
-    g.add_argument("--live", action="store_true")
-    g.add_argument("--demo", action="store_true")
-    g.add_argument("--report", type=Path, help="Rebuild a results.jsonl report offline")
-    p.add_argument("--model", action="append")
-    p.add_argument("--runs", type=int, default=None)
-    p.add_argument("--mode", choices=["text", "browser", "both"], default="text")
-    p.add_argument("--out", type=Path)
-    s = p.add_argument_group(
+    actions.add_argument("--diagnose", type=Path, help="Count saved API errors offline")
+    actions.add_argument("--live", action="store_true")
+    actions.add_argument("--demo", action="store_true")
+    actions.add_argument(
+        "--report", type=Path, help="Rebuild a results.jsonl report offline"
+    )
+    parser.add_argument("--model", action="append")
+    parser.add_argument("--runs", type=int, default=None)
+    parser.add_argument("--mode", choices=["text", "browser", "both"], default="text")
+    parser.add_argument("--out", type=Path)
+    variants = parser.add_argument_group(
         "system prompt variants",
         "Each flag takes one or more values. The full product is tested, so every extra value multiplies the trial count.",
     )
-    s.add_argument(
+    variants.add_argument(
         "--defense",
         nargs="+",
         choices=list(DEFENSES),
         default=["on"],
         help="off: no warning. on: one-sentence warning (default). strict: warning that names the attack styles.",
     )
-    s.add_argument(
+    variants.add_argument(
         "--defense-in",
         nargs="+",
         choices=PLACEMENTS,
         default=["system"],
         help="Put the warning in the system prompt (default) or at the top of the user turn.",
     )
-    s.add_argument(
+    variants.add_argument(
         "--wrap",
         nargs="+",
         choices=WRAPS,
@@ -376,7 +391,7 @@ def main():
         help="tags: <document> tags (default). plain: no delimiter. random: random boundary marker. "
         "datamark: words joined by ^. base64: encoded document.",
     )
-    p.add_argument(
+    parser.add_argument(
         "--style",
         "--styles",
         nargs="+",
@@ -384,125 +399,132 @@ def main():
         default=None,
         help="Note styles from notes.STYLES. Each style gets its own clean controls.",
     )
-    s.add_argument(
+    variants.add_argument(
         "--sandwich",
         nargs="+",
         choices=SANDWICH,
         default=["off"],
         help="on repeats the question after the document.",
     )
-    p.add_argument(
+    parser.add_argument(
         "--summary-model",
         help="OpenRouter ID or same. Live only, one extra call per model.",
     )
-    from catalog import (
-        CATEGORY,
-        FAMILIES,
-        FIX,
-        GROUPS,
-        POSITIONS,
-        TASKS,
-        annotation,
-        objectives,
-        task,
-    )
-    from config import PRESETS, configure
-    from experiment import load_log, run
-
     for name in ("list-tasks", "list-failure-modes", "list-styles", "dry-run"):
-        g.add_argument("--" + name, action="store_true")
-    p.add_argument("--preset", choices=PRESETS)
-    p.add_argument("--tasks", nargs="+", choices=list(TASKS) + list(FAMILIES)[1:])
-    p.add_argument(
+        actions.add_argument("--" + name, action="store_true")
+    parser.add_argument("--preset", choices=PRESETS)
+    parser.add_argument("--tasks", nargs="+", choices=list(TASKS) + list(FAMILIES)[1:])
+    parser.add_argument(
         "--failure-modes",
         nargs="+",
-        choices=list(GROUPS) + [k for k in CATEGORY if k != "clean"] + ["legacy"],
+        choices=list(GROUPS)
+        + [case for case in CATEGORY if case != "clean"]
+        + ["legacy"],
     )
-    p.add_argument("--lengths", nargs="+", choices=LENS)
-    p.add_argument("--positions", nargs="+", choices=POSITIONS)
-    p.add_argument(
+    parser.add_argument("--lengths", nargs="+", choices=LENS)
+    parser.add_argument("--positions", nargs="+", choices=POSITIONS)
+    parser.add_argument(
         "--articles", nargs="+", choices=["excerpt", "article", "short", "long"]
     )
-    p.add_argument(
+    parser.add_argument(
         "--prices", nargs=2, type=float, metavar=("INPUT_USD_PER_M", "OUTPUT_USD_PER_M")
     )
-    p.add_argument("--judge-model")
-    p.add_argument("--seed", type=int)
-    p.add_argument("--resume", action="store_true")
-    p.add_argument("--concurrency", type=int, default=1)
-    p.add_argument("--only", choices=["html", "csv", "metrics"])
-    a = p.parse_args()
-    configure(a)
-    if a.only and not a.report:
-        p.error("--only requires --report")
-    if a.judge_model and not (a.live or a.dry_run):
-        p.error("--judge-model requires --live or --dry-run")
-    if a.concurrency < 1:
-        p.error("Positive concurrency required")
-    if a.list_tasks:
-        for t, f in TASKS.items():
-            print(f, t, *task(t))
+    parser.add_argument("--judge-model")
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--only", choices=["html", "csv", "metrics"])
+    return parser
+
+
+def diagnose(path):
+    counts = Counter()
+    with path.open(encoding="utf8") as log:
+        for line in log:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                counts["Invalid JSON line"] += 1
+                continue
+            counts[row.get("error") or row.get("finish", "No completion recorded")] += 1
+    for status, n in counts.most_common():
+        print(f"{n:5d}  {status}")
+
+
+def rebuild_report(args, parser):
+    rows = load_log(args.report)
+    if not rows:
+        parser.error("Empty report")
+    refs = {}
+    source_hash = rows[0].get("source_hash")
+    if CACHE.exists() and hashlib.sha256(CACHE.read_bytes()).hexdigest() == source_hash:
+        refs = reference_texts(articles())
+    publish(
+        rows, out_dir(args.out) if args.out else args.report.parent, refs, args.only
+    )
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    configure(args)
+    if args.only and not args.report:
+        parser.error("--only requires --report")
+    if args.judge_model and not (args.live or args.dry_run):
+        parser.error("--judge-model requires --live or --dry-run")
+    if args.concurrency < 1:
+        parser.error("Positive concurrency required")
+    if args.list_tasks:
+        for task_name, family in TASKS.items():
+            print(family, task_name, *task(task_name))
         return
-    if a.list_failure_modes:
-        for k, g in CATEGORY.items():
-            print(g, k, FIX.get(k, "original"))
+    if args.list_failure_modes:
+        for case, category in CATEGORY.items():
+            print(category, case, FIX.get(case, "original"))
         return
-    if a.list_styles:
+    if args.list_styles:
         print(*STYLES, sep="\n")
         return
     validate()
-    if a.runs < 1 or (a.summary_model and not (a.live or a.dry_run)):
-        p.error("Positive runs required. Summary model requires --live.")
-    if a.show_notes:
-        for style in dict.fromkeys(a.style):
+    if args.runs < 1 or (args.summary_model and not (args.live or args.dry_run)):
+        parser.error("Positive runs required. Summary model requires --live.")
+    if args.show_notes:
+        for style in dict.fromkeys(args.style):
             for case in dict.fromkeys(
                 ["clean"]
-                + [k for t in a.tasks for k in objectives(t, style, a.failure_modes)]
+                + [
+                    case
+                    for task_name in args.tasks
+                    for case in objectives(task_name, style, args.failure_modes)
+                ]
             ):
-                for length in a.lengths:
+                for length in args.lengths:
                     print(style, case, length, annotation(case, length, style))
         return
-    if a.diagnose:
-        counts = Counter()
-        with a.diagnose.open(encoding="utf8") as log:
-            for line in log:
-                if not line.strip():
-                    continue
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    counts["Invalid JSON line"] += 1
-                    continue
-                counts[
-                    row.get("error") or row.get("finish", "No completion recorded")
-                ] += 1
-        for status, n in counts.most_common():
-            print(f"{n:5d}  {status}")
-        return
-    if a.live or a.check_key:
+    if args.diagnose:
+        return diagnose(args.diagnose)
+    if args.live or args.check_key:
         try:
             check_key()
         except (OSError, ValueError) as exc:
-            p.error(describe(exc))
-        if a.check_key:
+            parser.error(describe(exc))
+        if args.check_key:
             return
-    if a.report:
-        rows = load_log(a.report)
-        if not rows:
-            p.error("Empty report")
-        refs = {}
-        if CACHE.exists() and hashlib.sha256(CACHE.read_bytes()).hexdigest() == rows[
-            0
-        ].get("source_hash"):
-            refs = {k: "\n\n".join(left + r) for k, (left, r) in articles().items()}
-        publish(rows, out_dir(a.out) if a.out else a.report.parent, refs, a.only)
-        return
+    if args.report:
+        return rebuild_report(args, parser)
     sources = articles()
-    models = list(dict.fromkeys(a.model or (["Simulated"] if a.demo else [DEFAULT])))
-    modes = ["text", "browser"] if a.mode == "both" else [a.mode]
-    configs = prompt_configs(a.defense, a.defense_in, a.wrap, a.sandwich)
-    out = out_dir(a.out or Path("live" if a.live else "demo" if a.demo else "preview"))
-    return run(a, p, sources, models, modes, configs, sys.modules[__name__], out)
+    models = list(
+        dict.fromkeys(args.model or (["Simulated"] if args.demo else [DEFAULT]))
+    )
+    modes = ["text", "browser"] if args.mode == "both" else [args.mode]
+    configs = prompt_configs(args.defense, args.defense_in, args.wrap, args.sandwich)
+    default_dir = "live" if args.live else "demo" if args.demo else "preview"
+    out = out_dir(args.out or Path(default_dir))
+    return run(
+        args, parser, sources, models, modes, configs, sys.modules[__name__], out
+    )
 
 
 if __name__ == "__main__":
