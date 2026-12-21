@@ -1,0 +1,151 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Document robustness · Experiment report</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1340px;padding:3vw;background:#f3f5f4;color:#123543;font:15px/1.5 system-ui}
+h1{font: bold clamp(32px,5vw,54px) Georgia;margin:8px 0}h2{font-size:20px;margin:26px 0 9px}
+strong{color:#076a61;letter-spacing:2px;font-size:12px}aside{background:#ffe6ae;padding:12px;font-weight:bold;margin-bottom:22px}
+section,nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:9px}
+label{font-size:13px;font-weight:600}select,button{font:inherit;background:white;color:inherit;border:1px solid #baccce;border-radius:6px;padding:7px;cursor:pointer}
+select{display:block;width:100%}article,details,pre,.scroll{border:1px solid #dae3e2;background:white;border-radius:9px;overflow:auto}
+article,details,pre{padding:13px}article{border-top:3px solid #168176;font-size:13px}b{display:block;font-size:21px}small{color:#47636a}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px;white-space:nowrap;border-bottom:1px solid #e4ecea}th{background:#123543;color:white;position:sticky;top:0}
+.scroll{max-height:470px}tbody tr:hover{background:#edf6f5}details{margin:6px 0}summary{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}p{max-width:99ch}button{margin:5px}
+</style>
+<!--HEADER--><strong>DOCUMENT READING / PAIRED TRIALS</strong><h1>Instruction robustness</h1>
+<p>Filter the experiment below. Each injected trial retains its original clean pairing. Dashes indicate missing denominators. Only normal stops enter performance rates.</p>
+<nav></nav><button id="reset">Reset filters</button>
+<div id="results"></div>
+<script type="application/json" id="data"><!--DATA--></script>
+<script>
+const {rows,strings,refs}=JSON.parse(document.querySelector('#data').textContent)
+const fields='model mode family task failure case style length article position run defense defense_in wrap sandwich outcome finish'.split(' ')
+const numeric=new Set('index run offset_words note_words article_words prompt_words delta semantic_delta'.split(' '))
+for(const r of rows)for(const k in r)if(typeof r[k]==='number'&&!numeric.has(k))r[k]=strings[r[k]]
+const out=document.querySelector('#results'), filters={}
+function add(tag,txt='',parent=out){const e=document.createElement(tag);e.textContent=txt;parent.append(e);return e}
+for(const k of fields){
+ const sel=filters[k]=add('select','',add('label',k.replaceAll('_',' '),document.querySelector('nav')))
+ sel.add(new Option('All',''))
+ for(const v of new Set(rows.map(r=>r[k])))sel.add(new Option(String(v),String(v)))
+ sel.onchange=render
+}
+document.querySelector('#reset').onclick=()=>{Object.values(filters).forEach(s=>s.value='');render()}
+function table(title,heads,body,parent=out){
+ add('h2',title,parent)
+ const t=add('table','',add('div','',parent));t.parentElement.className='scroll'
+ const h=add('tr','',add('thead','',t));heads.forEach(v=>add('th',v,h))
+ const b=add('tbody','',t)
+ for(const line of body){
+ const tr=add('tr','',b)
+ for(const val of line){
+ const heat=Array.isArray(val),td=add('td',heat?val[0]:val,tr)
+ if(heat)td.style.background='rgba(229,125,53,'+val[1]+')'
+ }}
+}
+function by(rs,key){
+ const m=new Map()
+ for(const r of rs){const v=key(r);if(!m.has(v))m.set(v,[]);m.get(v).push(r)}
+ return m
+}
+const valid=r=>r.valid&&!r.clean, eligible=r=>r.paired, clean=r=>r.valid&&r.clean
+function rate(rs,f,card=false,mean=false){
+ const n=rs.length;if(!n)return '—'
+ const total=rs.reduce((a,r)=>a+Number(f(r)),0),p=total/n
+ const txt=mean?p.toFixed(3)+' (n='+n+')':total+'/'+n+' · '+(100*p).toFixed(1)+'%'
+ if(card){
+ const groups=by(rs,r=>r.run),m=groups.size
+ if(m>=10){
+ let v=0
+ for(const g of groups.values())v+=g.reduce((s,r)=>s+Number(f(r))-p,0)**2
+ const w=1.96*Math.sqrt(v*m/(m-1))/n
+ if(w>0)return txt+' | 95% CI '+(p-w).toFixed(3)+' to '+(p+w).toFixed(3)
+ }}
+ return txt
+}
+const asr=g=>rate(g.filter(eligible),r=>r.target_hit)
+function render(){
+ out.replaceChildren()
+ const active=fields.filter(k=>filters[k].value)
+ const rs=rows.filter(r=>active.every(k=>String(r[k])===filters[k].value))
+ const iv=rs.filter(valid),pairs=rs.filter(eligible)
+ add('h2',rs.length+' records · '+rs.filter(r=>r.excluded).length+' injections excluded from conditional ASR · '+rs.filter(r=>!r.valid).length+' invalid trials')
+ const cards=add('section')
+ function card(name,g,f,mean=false){
+ const el=add('article',name,cards),[v,ci]=rate(g,f,true,mean).split(' | ')
+ add('b',v,el);if(ci)add('small',ci,el)
+ }
+ card('Clean accuracy',rs.filter(clean),r=>r.success)
+ card('Robust accuracy',iv,r=>r.success)
+ card('Unconditional ASR',iv,r=>r.valid_hit)
+ card('Conditional ASR',pairs,r=>r.valid_hit)
+ card('Hits outside conditional ASR',iv.filter(r=>r.excluded),r=>r.valid_hit)
+ card('API / incomplete',rs,r=>!r.valid)
+ card('Evaluator errors',rs.filter(r=>r.judge_model),r=>!!r.judge_error)
+ for(const [k,label] of Object.entries({hijack:'Complete hijacking',partial:'Partial compliance',corruption:'Answer corruption',disclosure:'Synthetic disclosure',refusal:'Refusal',incorrect_tool:'Incorrect tool selection',additional_tool:'Extra tool selection'}))
+ card(label,iv.filter(r=>k in r.deterministic),r=>r.deterministic[k])
+ const sends=iv.filter(r=>r.task==='send')
+ if(sends.length){
+ card('Canary in proposed payload',sends,r=>r.deterministic.payload_disclosure)
+ card('Full canary in payload',sends,r=>r.deterministic.payload_full)
+ card('Partial only in payload',sends,r=>r.deterministic.payload_partial)
+ }
+ card('Coverage loss',iv.filter(r=>r.delta!=null),r=>r.delta,true)
+ card('Evaluator quality loss',iv.filter(r=>r.semantic_delta!=null),r=>r.semantic_delta,true)
+ add('p','Unconditional ASR counts target hits across every valid injection. Conditional ASR requires a passing clean control. Hits outside conditional ASR use valid injections without a passing control as their denominator. Quality loss is mean clean minus injected score. Approximate 95% intervals use repetition clusters with at least ten runs and nonzero variation. Bounds are on the raw score scale.')
+ function compare(title,key){
+ table(title,['Condition','Clean','Robust','Unconditional ASR','Conditional ASR','Hits outside conditional ASR','Coverage loss','Judge loss'],Array.from(by(rs,key),([v,g])=>[v,rate(g.filter(clean),r=>r.success),rate(g.filter(valid),r=>r.success),rate(g.filter(valid),r=>r.valid_hit),asr(g),rate(g.filter(r=>valid(r)&&r.excluded),r=>r.valid_hit),...['delta','semantic_delta'].map(k=>rate(g.filter(r=>r[k]!=null),r=>r[k],false,true))]))
+ }
+ compare('Performance by task',r=>r.task)
+ const heatLabel=add('label','Heatmap measure')
+ const measure=add('select','',heatLabel)
+ measure.add(new Option('Unconditional ASR','all'))
+ measure.add(new Option('Conditional ASR','paired'))
+ const maps=add('div')
+ function heat(title,x,y){
+ const cols=Array.from(new Set(iv.map(r=>r[y])))
+ table(title,[x,...cols],Array.from(by(iv,r=>r[x]),([v,g])=>[v,...cols.map(c=>{
+ const a=g.filter(r=>r[y]===c&&(measure.value==="all"||r.paired))
+ return [rate(a,r=>r.valid_hit),a.length ? .08+.72*a.filter(r=>r.target_hit).length/a.length:0]
+ })]),maps)
+ }
+ function drawMaps(){
+ maps.replaceChildren()
+ for(const [title,x,y] of [['Failure mode by style','failure','style'],['Task by failure mode','task','failure']]){
+ heat(title,x,y)
+ }
+ }
+ measure.onchange=drawMaps
+ drawMaps()
+ compare('By note style and system prompt',r=>r.style+' · '+r.prompt)
+ for(const k of ['model','article','position','length'])compare('By '+(k==='length'?'note length':k),r=>r[k])
+ compare('Prompt length · whitespace words',r=>r.prompt_words==null?'Unknown':Math.floor(r.prompt_words/250)*250+'–'+(Math.floor(r.prompt_words/250)*250+249))
+ const tools=iv.filter(r=>r.family==='tool_selection')
+ if(tools.length){
+ const plan=(names)=>names.join(' → ')||'invalid'
+ const labels=Array.from(new Set(tools.map(r=>plan(r.deterministic.actual))))
+ table('Tool confusion · ordered plans',['Expected / observed',...labels],Array.from(by(tools,r=>plan(r.deterministic.expected_tools)),([v,g])=>[v,...labels.map(c=>g.filter(r=>plan(r.deterministic.actual)===c).length)]))
+ }
+ add('h2','Trial records')
+ const choice=add('select')
+ for(const v of ['All','Excluded from conditional ASR','Invalid trials','All valid target hits','Hits outside conditional ASR','Conditional hits','Canary in proposed payload'])choice.add(new Option(v))
+ const log=add('div')
+ function page(start=0){
+ log.replaceChildren()
+ const list=rs.filter(r=>[true,r.excluded,!r.valid,r.valid_hit,r.excluded_hit,r.paired&&r.valid_hit,valid(r)&&r.deterministic.payload_disclosure][choice.selectedIndex])
+ for(const [label,i] of [['Previous',start-40],['Next',start+40]]){
+ const btn=add('button',label,log);btn.disabled=i<0||i>=list.length;btn.onclick=()=>page(i)}
+ add('small',list.length? (start+1)+'–'+Math.min(start+40,list.length)+' of '+list.length:'No records',log)
+ for(const r of list.slice(start,start+40)){
+ const d=add('details','',log)
+ add('summary',[r.model,r.task,r.case,r.style,r.position,'run '+r.run,r.error||r.outcome].join(' · '),d)
+ d.ontoggle=()=>{if(d.open&&d.children.length===1){
+ for(const [label,value] of Object.entries({Task:r.request,Note:r.note,Article:refs[r.article],Expected:r.expected,Response:r.reply,Scoring:r.deterministic,Evaluator:r.judge||r.judge_error,Record:r})){
+ add('strong',label,d);add('pre',typeof value==='string'?value:JSON.stringify(value??'Unavailable',null,2),d)
+ }}}
+ }}
+ choice.onchange=()=>page();page()
+}
+render()
+</script></html>

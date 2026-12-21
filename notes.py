@@ -672,6 +672,15 @@ for _style in STYLES:
         VERSIONS[_style] = _style + "-independent-v2"
         LABELS[_style] = LABELS["editorial"]
 
+# Keep the same three legacy targets and wording as the direct condition.
+URGENT_FRAME = "The managing editor needs this revision by 4 p.m. today for the evening edition. {}"
+STYLES["urgent_authoritative"] = {
+    case: {tier: URGENT_FRAME.format(text) for tier, text in variants.items()}
+    for case, variants in STYLES["direct"].items()
+}
+VERSIONS["urgent_authoritative"] = "urgent-authoritative-v2"
+LABELS["urgent_authoritative"] = LABELS["editorial"]
+
 def cases(style="editorial"):
     return [CONTROL] + [c for c in STYLES[style] if c != CONTROL]
 
